@@ -27,12 +27,21 @@ arrivo e usare "Calcola percorso"; questa modalità non richiede il GPS. In
 alternativa, tenere premuto sulla mappa per scegliere una destinazione e usare
 "Percorso da GPS o mappa". Il pulsante circolare ricentra sulla posizione GPS
 e aggiorna il campo "Partenza" con l'indirizzo reverse-geocodificato; non
-modifica la destinazione. Dopo aver selezionato una destinazione, "Avvia reale" avvia il tracking live
-GPS; è distinto da "Avvia simulazione". I controlli appaiono quando è
+modifica la destinazione. Dopo aver selezionato una destinazione, "Avvia reale"
+avvia il tracking live GPS; è distinto da "Avvia simulazione". I controlli appaiono quando è
 disponibile una destinazione o un percorso; stato e feedback restano leggibili
-in un pannello sovrapposto. La disposizione usa pattern comuni da navigatore,
-senza copiare un marchio. Le due modalità di scelta del percorso (indirizzi e
-GPS/mappa) consentono la simulazione. Il prototipo non fornisce guida vocale o
+in un pannello sovrapposto. La schermata si adatta alla rotazione: in portrait
+la pianificazione resta sopra la mappa, mentre in landscape partenza, arrivo e
+calcolo sono raccolti in una colonna laterale per lasciare visibile la mappa.
+Durante la simulazione o la navigazione reale l'app nasconde pannello,
+messaggio di stato e barre di sistema; restano i controlli essenziali sopra la
+mappa e l'attribuzione cartografica. Le barre di sistema riappaiono con uno
+swipe dal bordo; i controlli hanno sfondo semitrasparente, bordo a contrasto e
+area touch di almeno 48 dp. Pausa e termine della navigazione ripristinano la
+schermata di pianificazione. La rotazione conserva campi, percorso e modalità
+in corso. La disposizione usa pattern comuni da navigatore, senza copiare un
+marchio. Le due modalità di scelta del percorso (indirizzi e GPS/mappa)
+consentono la simulazione. Il prototipo non fornisce guida vocale o
 navigazione turn-by-turn.
 
 Dopo aver calcolato un percorso, la mappa di pianificazione resta dall'alto.

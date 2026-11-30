@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -26,12 +27,14 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import org.maplibre.android.MapLibre;
 import org.maplibre.android.camera.CameraPosition;
@@ -87,6 +90,9 @@ public final class MainActivity extends android.app.Activity implements Location
     private Button simulationButton;
     private Button realNavigationButton;
     private Button finishSimulationButton;
+    private Button locationButton;
+    private LinearLayout planningPanel;
+    private View planningContainer;
     private View simulationControlsPanel;
     private EditText originInput;
     private EditText destinationInput;
@@ -114,6 +120,7 @@ public final class MainActivity extends android.app.Activity implements Location
     private boolean realRouteRequestInProgress;
     private boolean routeRequestInProgress;
     private boolean originUpdatePending;
+    private CameraPosition cameraBeforeConfigurationChange;
     private long routeRequestGeneration;
     private long originAddressRequestGeneration;
     private long pendingOriginFieldGeneration;
@@ -129,6 +136,36 @@ public final class MainActivity extends android.app.Activity implements Location
         mapView.onCreate(savedInstanceState);
         mapView.getMapAsync(this::onMapReady);
         showStatus("Tieni premuto sulla mappa per scegliere una destinazione.");
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        String origin = originInput == null ? "" : originInput.getText().toString();
+        String target = destinationInput == null ? "" : destinationInput.getText().toString();
+        if (originAutocomplete != null) {
+            originAutocomplete.dispose();
+        }
+        if (destinationAutocomplete != null) {
+            destinationAutocomplete.dispose();
+        }
+        if (mapView != null) {
+            if (mapLibreMap != null) {
+                cameraBeforeConfigurationChange = mapLibreMap.getCameraPosition();
+            }
+            mapView.onPause();
+            mapView.onStop();
+            mapView.onDestroy();
+        }
+        mapLibreMap = null;
+        setContentView(createContentView());
+        originInput.setText(origin);
+        destinationInput.setText(target);
+        mapView.onCreate(null);
+        mapView.onStart();
+        mapView.onResume();
+        mapView.getMapAsync(this::onMapReady);
+        updateNavigationPresentation();
     }
 
     @Override
@@ -158,6 +195,7 @@ public final class MainActivity extends android.app.Activity implements Location
             stopRealNavigation(false);
             showStatus("Navigazione reale interrotta: permesso posizione non disponibile.");
         }
+        updateNavigationPresentation();
     }
 
     @Override
@@ -218,14 +256,34 @@ public final class MainActivity extends android.app.Activity implements Location
 
     private View createContentView() {
         LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        boolean landscape = getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+        root.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFFF1F3F4);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
-            androidx.core.graphics.Insets insets =
-                    windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            view.setPadding(0, insets.top, 0, insets.bottom);
+            androidx.core.graphics.Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
             return windowInsets;
         });
+
+        planningPanel = new LinearLayout(this);
+        planningPanel.setOrientation(LinearLayout.VERTICAL);
+        if (landscape) {
+            ScrollView planningScroll = new ScrollView(this);
+            planningScroll.setFillViewport(true);
+            planningScroll.addView(planningPanel, new ScrollView.LayoutParams(
+                    ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+            root.addView(planningScroll, new LinearLayout.LayoutParams(
+                    dp(320), LinearLayout.LayoutParams.MATCH_PARENT));
+            planningContainer = planningScroll;
+        } else {
+            root.addView(planningPanel, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            planningContainer = planningPanel;
+        }
 
         TextView title = new TextView(this);
         title.setText(R.string.screen_title);
@@ -234,7 +292,7 @@ public final class MainActivity extends android.app.Activity implements Location
         title.setTextColor(0xFF202124);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setPadding(dp(16), dp(4), dp(16), dp(4));
-        root.addView(title, new LinearLayout.LayoutParams(
+        planningPanel.addView(title, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(42)
         ));
 
@@ -247,7 +305,7 @@ public final class MainActivity extends android.app.Activity implements Location
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
         directionsParams.setMargins(dp(8), 0, dp(8), dp(4));
-        root.addView(directionsPanel, directionsParams);
+        planningPanel.addView(directionsPanel, directionsParams);
 
         originInput = createAddressInput(R.string.origin_hint);
         directionsPanel.addView(createAddressRow("Da", originInput),
@@ -297,7 +355,7 @@ public final class MainActivity extends android.app.Activity implements Location
         serviceNotice.setSingleLine(true);
         serviceNotice.setEllipsize(android.text.TextUtils.TruncateAt.END);
         serviceNotice.setPadding(dp(12), 0, dp(12), dp(4));
-        root.addView(serviceNotice);
+        planningPanel.addView(serviceNotice);
 
         FrameLayout mapContainer = new FrameLayout(this);
         mapView = new MapView(this);
@@ -321,7 +379,7 @@ public final class MainActivity extends android.app.Activity implements Location
         statusParams.setMargins(dp(12), dp(12), dp(84), 0);
         mapContainer.addView(statusView, statusParams);
 
-        Button locationButton = new Button(this);
+        locationButton = new Button(this);
         locationButton.setText("◎");
         locationButton.setTextSize(24);
         locationButton.setTextColor(0xFF27313A);
@@ -355,6 +413,7 @@ public final class MainActivity extends android.app.Activity implements Location
         simulationButton.setOnClickListener(view -> toggleSimulation());
         stylePrimaryButton(simulationButton);
         simulationButton.setTextSize(12);
+        simulationButton.setContentDescription(getString(R.string.start_simulation));
         LinearLayout.LayoutParams actionButtonParams =
                 new LinearLayout.LayoutParams(0, dp(48), 1);
         actionButtonParams.setMargins(0, 0, dp(4), 0);
@@ -374,8 +433,9 @@ public final class MainActivity extends android.app.Activity implements Location
         finishSimulationButton.setEnabled(false);
         finishSimulationButton.setOnClickListener(view -> finishTrip());
         styleSecondaryButton(finishSimulationButton);
+        finishSimulationButton.setContentDescription(getString(R.string.finish_simulation));
         LinearLayout.LayoutParams finishButtonParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
         finishButtonParams.setMargins(0, dp(3), 0, 0);
         simulationControls.addView(finishSimulationButton, finishButtonParams);
         simulationControlsPanel = simulationControls;
@@ -384,7 +444,7 @@ public final class MainActivity extends android.app.Activity implements Location
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.START
         );
-        simulationParams.setMargins(dp(8), 0, dp(80), dp(44));
+        simulationParams.setMargins(dp(8), 0, dp(80), dp(16));
         mapContainer.addView(simulationControls, simulationParams);
 
         TextView attribution = new TextView(this);
@@ -408,8 +468,10 @@ public final class MainActivity extends android.app.Activity implements Location
         mapContainer.bringChildToFront(simulationControlsPanel);
         mapContainer.bringChildToFront(attribution);
         root.addView(mapContainer, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1
+                landscape ? 0 : LinearLayout.LayoutParams.MATCH_PARENT,
+                landscape ? LinearLayout.LayoutParams.MATCH_PARENT : 0, 1
         ));
+        updateNavigationControlState();
         return root;
     }
 
@@ -655,6 +717,85 @@ public final class MainActivity extends android.app.Activity implements Location
         return background;
     }
 
+    private StateListDrawable tripOverlayButtonBackground(int normalColor, int pressedColor) {
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[]{android.R.attr.state_pressed},
+                outlinedBackground(pressedColor, 0xFFFFFFFF, dp(1), dp(12)));
+        background.addState(new int[]{android.R.attr.state_focused},
+                outlinedBackground(pressedColor, 0xFFFFFFFF, dp(1), dp(12)));
+        background.addState(new int[0],
+                outlinedBackground(normalColor, 0xCCFFFFFF, dp(1), dp(12)));
+        return background;
+    }
+
+    private GradientDrawable outlinedBackground(int color, int strokeColor, int strokeWidth,
+            int radius) {
+        GradientDrawable background = roundedBackground(color, radius);
+        background.setStroke(strokeWidth, strokeColor);
+        return background;
+    }
+
+    private void updateNavigationPresentation() {
+        if (planningContainer == null) {
+            return;
+        }
+        boolean tripActive = simulationRunning || realNavigationActive;
+        planningContainer.setVisibility(tripActive ? View.GONE : View.VISIBLE);
+        if (statusView != null) {
+            statusView.setVisibility(tripActive ? View.GONE : View.VISIBLE);
+        }
+        if (locationButton != null) {
+            locationButton.setVisibility(tripActive ? View.GONE : View.VISIBLE);
+        }
+        if (simulationControlsPanel != null) {
+            boolean hasRouteOrDestination = routeLengthMeters > 0.0 || destination != null;
+            simulationControlsPanel.setVisibility(
+                    tripActive || hasRouteOrDestination || realNavigationRequested
+                            ? View.VISIBLE : View.GONE);
+            simulationControlsPanel.setBackground(tripActive
+                    ? new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                    : roundedBackground(0xF7FFFFFF, dp(14)));
+            simulationControlsPanel.setElevation(tripActive ? 0 : dp(4));
+        }
+        if (simulationButton != null) {
+            simulationButton.setVisibility(realNavigationActive ? View.GONE : View.VISIBLE);
+            if (tripActive) {
+                simulationButton.setTextColor(Color.WHITE);
+                simulationButton.setBackground(tripOverlayButtonBackground(
+                        0xDD174F83, 0xEE123D63));
+                simulationButton.setElevation(dp(4));
+                simulationButton.setContentDescription(getString(simulationRunning
+                        ? R.string.pause_simulation : R.string.start_simulation));
+            } else {
+                stylePrimaryButton(simulationButton);
+                simulationButton.setTextSize(12);
+                simulationButton.setElevation(0);
+                simulationButton.setContentDescription(getString(R.string.start_simulation));
+            }
+        }
+        if (realNavigationButton != null) {
+            realNavigationButton.setVisibility(tripActive ? View.GONE : View.VISIBLE);
+        }
+        if (finishSimulationButton != null) {
+            finishSimulationButton.setTextColor(tripActive ? Color.WHITE : 0xFF23445F);
+            finishSimulationButton.setBackground(tripActive
+                    ? tripOverlayButtonBackground(0xDD303840, 0xEE1F252B)
+                    : statefulButtonBackground(0xFFEAF0F5, 0xFFDCE6ED,
+                            0xFFE7E9EB, dp(12)));
+            finishSimulationButton.setElevation(tripActive ? dp(4) : 0);
+        }
+
+        WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(
+                getWindow(), getWindow().getDecorView());
+        if (tripActive) {
+            controller.setSystemBarsBehavior(
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars());
+        }
+    }
+
     private ColorStateList buttonTextColors(int enabledColor, int disabledColor) {
         return new ColorStateList(
                 new int[][]{
@@ -681,12 +822,21 @@ public final class MainActivity extends android.app.Activity implements Location
                 showStatus("Destinazione impostata. Premi «Percorso da GPS o mappa».");
                 return true;
             });
-            readyMap.setCameraPosition(new CameraPosition.Builder()
-                    .target(new LatLng(42.5, 12.5))
-                    .zoom(5.0)
-                    .tilt(0.0)
-                    .bearing(0.0)
-                    .build());
+            CameraPosition initialCamera = cameraBeforeConfigurationChange != null
+                    ? cameraBeforeConfigurationChange
+                    : new CameraPosition.Builder()
+                            .target(new LatLng(42.5, 12.5))
+                            .zoom(5.0)
+                            .tilt(0.0)
+                            .bearing(0.0)
+                            .build();
+            if (simulationRunning && currentPosition != null) {
+                initialCamera = NavigationCamera.following(currentPosition,
+                        vehicleHeadingDegrees);
+            } else if (realNavigationActive && gpsPosition != null) {
+                initialCamera = NavigationCamera.following(gpsPosition, vehicleHeadingDegrees);
+            }
+            readyMap.setCameraPosition(initialCamera);
             if (currentPosition != null) {
                 updateVehicleMarker(currentPosition, vehicleHeadingDegrees);
             }
@@ -696,6 +846,8 @@ public final class MainActivity extends android.app.Activity implements Location
             if (!routePoints.isEmpty()) {
                 updateRouteLine();
             }
+            cameraBeforeConfigurationChange = null;
+            updateNavigationControlState();
         });
         mapView.addOnDidFailLoadingMapListener(error ->
                 runOnUiThread(() -> showStatus("Mappa non disponibile: " + error)));
@@ -1331,6 +1483,7 @@ public final class MainActivity extends android.app.Activity implements Location
         simulationControlsPanel.setVisibility(
                 hasRoute || hasDestination || realNavigationRequested
                         ? View.VISIBLE : View.GONE);
+        updateNavigationPresentation();
     }
 
     private void toggleSimulation() {
@@ -1362,6 +1515,7 @@ public final class MainActivity extends android.app.Activity implements Location
         updateNavigationCamera(sample.point, sample.bearingDegrees, true);
         simulationButton.setText(R.string.pause_simulation);
         finishSimulationButton.setEnabled(true);
+        updateNavigationControlState();
         showStatus("Simulazione avviata a velocità costante; premi Pausa o Termina viaggio.");
         simulationHandler.postDelayed(simulationTick, SIMULATION_FRAME_INTERVAL_MS);
     }
@@ -1517,6 +1671,7 @@ public final class MainActivity extends android.app.Activity implements Location
             updateVehicleMarker(arrival.point, arrival.bearingDegrees);
             restorePlanningCamera(arrival.point, true);
             simulationButton.setText(R.string.restart_simulation);
+            updateNavigationControlState();
             showStatus("Arrivo raggiunto. Puoi riavviare o terminare la simulazione.");
             return;
         }
@@ -1537,6 +1692,7 @@ public final class MainActivity extends android.app.Activity implements Location
         updateVehicleMarker(currentPosition, vehicleHeadingDegrees);
         restorePlanningCamera(currentPosition, true);
         simulationButton.setText(R.string.start_simulation);
+        updateNavigationControlState();
         if (showMessage) {
             showStatus("Simulazione in pausa. Premi Avvia per riprendere da qui.");
         }

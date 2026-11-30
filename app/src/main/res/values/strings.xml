@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">MapsAuto</string>
+    <string name="screen_title">MapsAuto · navigatore</string>
+    <string name="recenter_map_description">Aggiorna la partenza con la posizione GPS e ricentra la mappa</string>
+    <string name="calculate_route">Percorso da GPS o mappa</string>
+    <string name="origin_hint">Partenza · indirizzo o luogo</string>
+    <string name="destination_hint">Arrivo · indirizzo o luogo</string>
+    <string name="calculate_address_route">Calcola percorso</string>
+    <string name="start_simulation">Avvia simulazione</string>
+    <string name="start_real_navigation">Avvia reale</string>
+    <string name="cancel_real_navigation">Annulla reale</string>
+    <string name="stop_real_navigation">Ferma reale</string>
+    <string name="pause_simulation">Pausa</string>
+    <string name="restart_simulation">Ricomincia</string>
+    <string name="finish_simulation">Termina viaggio</string>
+    <string name="route_service_notice">Mappa OpenFreeMap · suggerimenti Photon · geocodifica manuale Nominatim · percorsi OSRM demo.</string>
+    <string name="address_suggestion_attribution">Dati © OpenStreetMap contributors</string>
+    <string name="map_attribution">© OpenStreetMap · © OpenMapTiles · OpenFreeMap</string>
+    <string name="osm_credits_content_description">Crediti OpenStreetMap</string>
+</resources>

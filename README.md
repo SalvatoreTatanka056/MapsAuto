@@ -41,8 +41,14 @@ area touch di almeno 48 dp. Pausa e termine della navigazione ripristinano la
 schermata di pianificazione. La rotazione conserva campi, percorso e modalità
 in corso. La disposizione usa pattern comuni da navigatore, senza copiare un
 marchio. Le due modalità di scelta del percorso (indirizzi e GPS/mappa)
-consentono la simulazione. Il prototipo non fornisce guida vocale o
-navigazione turn-by-turn.
+consentono la simulazione. Se OSRM restituisce istruzioni di manovra, durante
+la simulazione o la navigazione reale viene mostrato un avviso circa 300 m
+prima delle svolte riconosciute (il testo non mostra la distanza) e riprodotto
+un breve segnale acustico; il banner usa uno sfondo semitrasparente a contrasto.
+Ogni manovra viene segnalata una sola volta per viaggio. Se il percorso è troppo
+breve o non contiene istruzioni di svolta supportate, viene mostrato un messaggio
+esplicito e non vengono inventate manovre. Questi avvisi parziali non
+sostituiscono una navigazione turn-by-turn completa e non includono guida vocale.
 
 Dopo aver calcolato un percorso, la mappa di pianificazione resta dall'alto.
 "Avvia simulazione" muove l'auto virtuale lungo la geometria stradale a velocità
@@ -88,8 +94,11 @@ mantenuto l'ultimo orientamento valido oppure il triangolo punta a nord.
   introduce API a pagamento, ma non offre garanzia di disponibilità, capacità,
   privacy o SLA; può limitare o rifiutare richieste e non è adatto alla
   produzione. Le coordinate di partenza e arrivo vengono inviate a tale
-  servizio quando si chiede un percorso. Per produzione va configurato un
-  servizio OSRM proprio o un provider con termini appropriati.
+  servizio quando si chiede un percorso. La richiesta include le istruzioni
+  `steps=true`; gli avvisi di svolta si basano esclusivamente sui passaggi
+  `maneuver`/`modifier` e sulle distanze di OSRM, non sulla forma della linea
+  del percorso. Per produzione va configurato un servizio OSRM proprio o un
+  provider con termini appropriati.
 - I suggerimenti per città e vie usano **Photon** (`photon.komoot.io`), un
   geocoder open source basato su OpenStreetMap con ricerca typeahead
   ([progetto e API](https://github.com/komoot/photon)). Le query vengono
@@ -141,6 +150,8 @@ calcolare il percorso.
 ## Verifiche
 
 I test unitari coprono gli URL e le risposte di Nominatim/OSRM/Photon, la
-conversione delle coordinate GeoJSON, l'interpolazione/orientamento della
-simulazione, la decisione di ricalcolo all'avvio reale e la freschezza dei fix
-GPS. Eseguirli con `gradlew.bat testDebugUnitTest`.
+conversione delle coordinate GeoJSON, l'estrazione delle manovre OSRM e
+l'avviso singolo a 300 m, il posizionamento GPS lungo la rotta,
+l'interpolazione/orientamento della simulazione, la decisione di ricalcolo
+all'avvio reale e la freschezza dei fix GPS. Eseguirli con
+`gradlew.bat testDebugUnitTest`.

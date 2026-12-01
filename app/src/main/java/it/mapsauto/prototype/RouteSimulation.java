@@ -55,7 +55,7 @@ final class RouteSimulation {
         return new Sample(last, bearingDegrees(previous, last), totalDistance);
     }
 
-    private static double distanceMeters(LatLng first, LatLng second) {
+    static double distanceMeters(LatLng first, LatLng second) {
         double firstLatitude = Math.toRadians(first.getLatitude());
         double secondLatitude = Math.toRadians(second.getLatitude());
         double latitudeDelta = secondLatitude - firstLatitude;

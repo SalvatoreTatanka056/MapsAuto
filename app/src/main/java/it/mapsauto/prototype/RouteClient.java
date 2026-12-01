@@ -25,7 +25,7 @@ final class RouteClient {
         return String.format(
                 Locale.US,
                 BASE_URL + "/route/v1/driving/%.6f,%.6f;%.6f,%.6f"
-                        + "?overview=full&geometries=geojson&steps=false",
+                        + "?overview=full&geometries=geojson&steps=true",
                 origin.getLongitude(),
                 origin.getLatitude(),
                 destination.getLongitude(),
@@ -33,7 +33,7 @@ final class RouteClient {
         );
     }
 
-    static List<LatLng> fetchRoute(LatLng origin, LatLng destination, String userAgent)
+    static RouteData fetchRoute(LatLng origin, LatLng destination, String userAgent)
             throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(buildUrl(origin, destination))
                 .openConnection();
@@ -50,7 +50,7 @@ final class RouteClient {
                         + responseCode + ").");
             }
             try (InputStream input = connection.getInputStream()) {
-                return parseRoute(readResponse(input));
+                return parseRouteData(readResponse(input));
             }
         } finally {
             connection.disconnect();
@@ -58,6 +58,10 @@ final class RouteClient {
     }
 
     static List<LatLng> parseRoute(String response) throws IOException {
+        return parseRouteData(response).points;
+    }
+
+    static RouteData parseRouteData(String response) throws IOException {
         try {
             JSONObject root = new JSONObject(response);
             if (!"Ok".equals(root.optString("code"))) {
@@ -88,9 +92,41 @@ final class RouteClient {
                 }
                 points.add(new LatLng(latitude, longitude));
             }
-            return points;
+
+            List<RouteManeuver> maneuvers = new ArrayList<>();
+            double distanceAlongRoute = 0.0;
+            JSONArray legs = routes.getJSONObject(0).optJSONArray("legs");
+            if (legs != null && legs.length() > 0) {
+                JSONArray steps = legs.getJSONObject(0).optJSONArray("steps");
+                if (steps != null) {
+                    for (int i = 0; i < steps.length(); i++) {
+                        JSONObject step = steps.getJSONObject(i);
+                        JSONObject maneuver = step.optJSONObject("maneuver");
+                        if (maneuver != null) {
+                            RouteManeuver.addIfSupported(
+                                    maneuver, distanceAlongRoute, maneuvers);
+                        }
+                        double stepDistance = step.optDouble("distance", Double.NaN);
+                        if (!Double.isFinite(stepDistance) || stepDistance < 0.0) {
+                            throw new IOException("Distanza manovra OSRM non valida.");
+                        }
+                        distanceAlongRoute += stepDistance;
+                    }
+                }
+            }
+            return new RouteData(points, maneuvers);
         } catch (JSONException exception) {
             throw new IOException("Risposta del servizio OSRM non valida.", exception);
+        }
+    }
+
+    static final class RouteData {
+        final List<LatLng> points;
+        final List<RouteManeuver> maneuvers;
+
+        RouteData(List<LatLng> points, List<RouteManeuver> maneuvers) {
+            this.points = points;
+            this.maneuvers = maneuvers;
         }
     }
 

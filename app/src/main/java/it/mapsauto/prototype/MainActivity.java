@@ -3,6 +3,8 @@ package it.mapsauto.prototype;
 import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.ColorStateList;
@@ -85,6 +87,7 @@ public final class MainActivity extends android.app.Activity implements Location
     private GeoJsonSource destinationSource;
     private GeoJsonSource routeSource;
     private TextView statusView;
+    private TextView turnAlertView;
     private Button routeButton;
     private Button addressRouteButton;
     private Button simulationButton;
@@ -105,8 +108,11 @@ public final class MainActivity extends android.app.Activity implements Location
     private LatLng currentPosition;
     private LatLng destination;
     private List<LatLng> routePoints = Collections.emptyList();
+    private List<RouteManeuver> routeManeuvers = Collections.emptyList();
+    private TurnAlertTracker turnAlertTracker = new TurnAlertTracker(routeManeuvers);
     private double routeLengthMeters;
     private double simulationDistanceMeters;
+    private double realRouteProgressMeters;
     private long lastSimulationFrameTime;
     private float vehicleHeadingDegrees;
     private boolean hasVehicleHeading;
@@ -126,11 +132,14 @@ public final class MainActivity extends android.app.Activity implements Location
     private long pendingOriginFieldGeneration;
     private long lastGpsFixElapsedRealtimeNanos;
     private String pendingOriginText = "";
+    private ToneGenerator turnAlertTone;
+    private Runnable pendingTurnBeeps;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         MapLibre.getInstance(this);
+        turnAlertTone = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80);
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         setContentView(createContentView());
         mapView.onCreate(savedInstanceState);
@@ -216,6 +225,7 @@ public final class MainActivity extends android.app.Activity implements Location
 
     @Override
     protected void onPause() {
+        cancelPendingTurnBeeps();
         if (simulationRunning) {
             pauseSimulation(true);
         }
@@ -240,6 +250,7 @@ public final class MainActivity extends android.app.Activity implements Location
     @Override
     protected void onDestroy() {
         simulationHandler.removeCallbacks(simulationTick);
+        cancelPendingTurnBeeps();
         if (originAutocomplete != null) {
             originAutocomplete.dispose();
         }
@@ -250,6 +261,10 @@ public final class MainActivity extends android.app.Activity implements Location
         routeExecutor.shutdownNow();
         if (mapView != null) {
             mapView.onDestroy();
+        }
+        if (turnAlertTone != null) {
+            turnAlertTone.release();
+            turnAlertTone = null;
         }
         super.onDestroy();
     }
@@ -379,6 +394,24 @@ public final class MainActivity extends android.app.Activity implements Location
         statusParams.setMargins(dp(12), dp(12), dp(84), 0);
         mapContainer.addView(statusView, statusParams);
 
+        turnAlertView = new TextView(this);
+        turnAlertView.setTextSize(18);
+        turnAlertView.setTypeface(null, android.graphics.Typeface.BOLD);
+        turnAlertView.setTextColor(Color.WHITE);
+        turnAlertView.setMaxLines(2);
+        turnAlertView.setPadding(dp(16), dp(12), dp(16), dp(12));
+        turnAlertView.setBackground(roundedBackground(0x9917202A, dp(14)));
+        turnAlertView.setShadowLayer(dp(2), 0, dp(1), 0xCC000000);
+        turnAlertView.setElevation(dp(8));
+        turnAlertView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
+        turnAlertView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams turnAlertParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL
+        );
+        turnAlertParams.setMargins(dp(12), dp(12), dp(84), 0);
+        mapContainer.addView(turnAlertView, turnAlertParams);
+
         locationButton = new Button(this);
         locationButton.setText("◎");
         locationButton.setTextSize(24);
@@ -464,6 +497,7 @@ public final class MainActivity extends android.app.Activity implements Location
         attributionParams.setMargins(dp(8), dp(8), dp(8), dp(8));
         mapContainer.addView(attribution, attributionParams);
         mapContainer.bringChildToFront(statusView);
+        mapContainer.bringChildToFront(turnAlertView);
         mapContainer.bringChildToFront(locationButton);
         mapContainer.bringChildToFront(simulationControlsPanel);
         mapContainer.bringChildToFront(attribution);
@@ -746,6 +780,11 @@ public final class MainActivity extends android.app.Activity implements Location
         }
         if (locationButton != null) {
             locationButton.setVisibility(tripActive ? View.GONE : View.VISIBLE);
+        }
+        if (turnAlertView != null) {
+            turnAlertView.setVisibility(tripActive
+                    && !turnAlertView.getText().toString().isEmpty()
+                            ? View.VISIBLE : View.GONE);
         }
         if (simulationControlsPanel != null) {
             boolean hasRouteOrDestination = routeLengthMeters > 0.0 || destination != null;
@@ -1127,6 +1166,9 @@ public final class MainActivity extends android.app.Activity implements Location
                     showStatus("Fix GPS recente ricevuto; navigazione reale ripresa.");
                 }
                 updateNavigationCamera(currentPosition, vehicleHeadingDegrees, true);
+                realRouteProgressMeters = Math.max(realRouteProgressMeters,
+                        RouteProgress.nearestDistanceMeters(routePoints, currentPosition));
+                announceTurnAlerts(realRouteProgressMeters);
             } else {
                 startRealNavigationFromFix();
             }
@@ -1268,14 +1310,15 @@ public final class MainActivity extends android.app.Activity implements Location
                         ? NominatimClient.fetchPlace(originQuery, userAgent) : selectedOrigin;
                 LatLng target = selectedTarget == null
                         ? NominatimClient.fetchPlace(targetQuery, userAgent) : selectedTarget;
-                List<LatLng> points = RouteClient.fetchRoute(
+                RouteClient.RouteData route = RouteClient.fetchRoute(
                         origin, target, userAgent
                 );
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
-                    boolean hasSimulationRoute = displayRoute(origin, target, points, true);
+                    boolean hasSimulationRoute = displayRoute(
+                            origin, target, route, true);
                     setRouteRequestInProgress(false);
                     showStatus(hasSimulationRoute
                             ? "Percorso da indirizzi pronto. Servizi pubblici senza garanzia "
@@ -1311,7 +1354,7 @@ public final class MainActivity extends android.app.Activity implements Location
                 : "Calcolo percorso con il servizio OSRM pubblico…");
         routeExecutor.execute(() -> {
             try {
-                List<LatLng> points = RouteClient.fetchRoute(
+                RouteClient.RouteData route = RouteClient.fetchRoute(
                         origin, target, getPackageName() + "/" + BuildConfig.VERSION_NAME
                 );
                 runOnUiThread(() -> {
@@ -1319,7 +1362,8 @@ public final class MainActivity extends android.app.Activity implements Location
                             || requestGeneration != routeRequestGeneration) {
                         return;
                     }
-                    boolean hasSimulationRoute = displayRoute(origin, target, points, false);
+                    boolean hasSimulationRoute = displayRoute(
+                            origin, target, route, false);
                     setRouteRequestInProgress(false);
                     if (startRealOnSuccess && realNavigationRequested) {
                         realRouteRequestInProgress = false;
@@ -1359,15 +1403,23 @@ public final class MainActivity extends android.app.Activity implements Location
         });
     }
 
-    private boolean displayRoute(LatLng origin, LatLng target, List<LatLng> points,
+    private boolean displayRoute(LatLng origin, LatLng target, RouteClient.RouteData route,
             boolean fromAddresses) {
         stopSimulationForNewRoute();
         manualRouteActive = fromAddresses;
         currentPosition = origin;
         destination = target;
-        routePoints = new ArrayList<>(points);
+        routePoints = new ArrayList<>(route.points);
+        routeManeuvers = new ArrayList<>(route.maneuvers);
+        turnAlertTracker = new TurnAlertTracker(routeManeuvers);
+        cancelPendingTurnBeeps();
         routeLengthMeters = RouteSimulation.totalDistanceMeters(routePoints);
         simulationDistanceMeters = 0.0;
+        realRouteProgressMeters = 0.0;
+        if (turnAlertView != null) {
+            turnAlertView.setText("");
+            turnAlertView.setVisibility(View.GONE);
+        }
         simulationControlsPanel.setVisibility(
                 routeLengthMeters > 0.0 ? View.VISIBLE : View.GONE);
         updateRouteLine();
@@ -1501,9 +1553,11 @@ public final class MainActivity extends android.app.Activity implements Location
         }
         if (simulationDistanceMeters >= routeLengthMeters) {
             simulationDistanceMeters = 0.0;
+            turnAlertTracker = new TurnAlertTracker(routeManeuvers);
         }
         simulationOverrideActive = true;
         simulationRunning = true;
+        prepareTurnAlertMode();
         lastSimulationFrameTime = SystemClock.elapsedRealtime();
         RouteSimulation.Sample sample = RouteSimulation.sample(
                 routePoints, simulationDistanceMeters
@@ -1513,6 +1567,7 @@ public final class MainActivity extends android.app.Activity implements Location
         hasVehicleHeading = true;
         updateVehicleMarker(sample.point, sample.bearingDegrees);
         updateNavigationCamera(sample.point, sample.bearingDegrees, true);
+        announceTurnAlerts(simulationDistanceMeters);
         simulationButton.setText(R.string.pause_simulation);
         finishSimulationButton.setEnabled(true);
         updateNavigationControlState();
@@ -1609,9 +1664,13 @@ public final class MainActivity extends android.app.Activity implements Location
         realNavigationActive = true;
         realNavigationWaitingForFix = false;
         currentPosition = gpsPosition;
+        realRouteProgressMeters = RouteProgress.nearestDistanceMeters(routePoints, gpsPosition);
+        turnAlertTracker = new TurnAlertTracker(routeManeuvers);
+        prepareTurnAlertMode();
         updateVehicleMarker(gpsPosition, vehicleHeadingDegrees);
         updateNavigationControlState();
         updateNavigationCamera(gpsPosition, vehicleHeadingDegrees, true);
+        announceTurnAlerts(realRouteProgressMeters);
         showStatus("Navigazione reale attiva: posizione e direzione GPS in tempo reale. "
                 + "Nessun ricalcolo automatico del percorso.");
     }
@@ -1638,6 +1697,10 @@ public final class MainActivity extends android.app.Activity implements Location
             updateVehicleMarker(gpsPosition, vehicleHeadingDegrees);
             restorePlanningCamera(gpsPosition, true);
         }
+        if (turnAlertView != null) {
+            turnAlertView.setText("");
+        }
+        updateNavigationPresentation();
         if (showMessage) {
             showStatus("Navigazione reale terminata. Il GPS resta disponibile sulla mappa.");
         }
@@ -1679,6 +1742,7 @@ public final class MainActivity extends android.app.Activity implements Location
         RouteSimulation.Sample sample = RouteSimulation.sample(
                 routePoints, simulationDistanceMeters
         );
+        announceTurnAlerts(simulationDistanceMeters);
         currentPosition = sample.point;
         vehicleHeadingDegrees = sample.bearingDegrees;
         updateVehicleMarker(sample.point, sample.bearingDegrees);
@@ -1692,6 +1756,9 @@ public final class MainActivity extends android.app.Activity implements Location
         updateVehicleMarker(currentPosition, vehicleHeadingDegrees);
         restorePlanningCamera(currentPosition, true);
         simulationButton.setText(R.string.start_simulation);
+        if (turnAlertView != null) {
+            turnAlertView.setText("");
+        }
         updateNavigationControlState();
         if (showMessage) {
             showStatus("Simulazione in pausa. Premi Avvia per riprendere da qui.");
@@ -1705,6 +1772,9 @@ public final class MainActivity extends android.app.Activity implements Location
         updateVehicleMarker(currentPosition, vehicleHeadingDegrees);
         restorePlanningCamera(currentPosition, true);
         simulationButton.setText(R.string.start_simulation);
+        if (turnAlertView != null) {
+            turnAlertView.setText("");
+        }
         updateNavigationControlState();
         showStatus("Simulazione terminata. Il percorso resta disponibile.");
     }
@@ -1727,6 +1797,68 @@ public final class MainActivity extends android.app.Activity implements Location
         Intent intent = new Intent(Intent.ACTION_VIEW,
                 Uri.parse("https://www.openstreetmap.org/copyright"));
         startActivity(intent);
+    }
+
+    private void prepareTurnAlertMode() {
+        if (turnAlertView == null) {
+            return;
+        }
+        turnAlertView.setText(routeManeuvers.isEmpty()
+                ? "Nessuna istruzione di svolta disponibile per questo percorso."
+                : "Avvisi di svolta attivi.");
+        updateNavigationPresentation();
+    }
+
+    private void announceTurnAlerts(double progressMeters) {
+        if (turnAlertTracker == null || turnAlertView == null) {
+            return;
+        }
+        List<String> alerts = turnAlertTracker.update(progressMeters);
+        if (alerts.isEmpty()) {
+            return;
+        }
+        StringBuilder message = new StringBuilder();
+        for (String alert : alerts) {
+            if (message.length() > 0) {
+                message.append('\n');
+            }
+            message.append(alert);
+        }
+        turnAlertView.setText(message);
+        turnAlertView.setVisibility(View.VISIBLE);
+        playTurnAlertBeeps(alerts.size());
+    }
+
+    private void playTurnAlertBeeps(int count) {
+        cancelPendingTurnBeeps();
+        if (turnAlertTone == null || count <= 0) {
+            return;
+        }
+        int[] remaining = {count};
+        pendingTurnBeeps = new Runnable() {
+            @Override
+            public void run() {
+                if (turnAlertTone == null) {
+                    pendingTurnBeeps = null;
+                    return;
+                }
+                turnAlertTone.startTone(ToneGenerator.TONE_PROP_BEEP, 220);
+                remaining[0]--;
+                if (remaining[0] > 0) {
+                    simulationHandler.postDelayed(this, 350);
+                } else {
+                    pendingTurnBeeps = null;
+                }
+            }
+        };
+        simulationHandler.post(pendingTurnBeeps);
+    }
+
+    private void cancelPendingTurnBeeps() {
+        if (pendingTurnBeeps != null) {
+            simulationHandler.removeCallbacks(pendingTurnBeeps);
+            pendingTurnBeeps = null;
+        }
     }
 
     private void showStatus(String message) {
